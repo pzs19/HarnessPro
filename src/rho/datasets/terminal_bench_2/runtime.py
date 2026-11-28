@@ -207,7 +207,7 @@ class TerminalBench2RuntimeSession:
                 labels=labels,
             )
         except Exception:
-            cleanup.unregister(name)
+            self.__exit__(None, None, None)
             raise
 
         sidecar_dir = self._workdir / ".tb2"

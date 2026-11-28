@@ -57,7 +57,7 @@ class ContainerEnvironment:
             "sleep",
             str(max(28800, int(os.environ.get("PROGRAMBENCH_BRANCH_TIMEOUT", "14400")) + 14400)),
         ]
-        log.debug("Starting container: %s", " ".join(cmd))
+        log.debug("Starting container %s from %s", self._name, image)
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=DOCKER_RUN_TIMEOUT)
         if result.returncode != 0:
             raise RuntimeError(f"Failed to start container: {result.stderr.strip()}")

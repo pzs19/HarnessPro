@@ -731,11 +731,11 @@ class ClaudeCodeAgent:
             if self.binary is not None:
                 harness_context = (
                     f"{harness_context.rstrip()}\n\n"
-                    "Execution workspace: "
-                    f"{workspace}. Resolve relative paths from this directory; "
-                    f"the repository is at {workspace / 'task' / 'repo'}. "
-                    "Do not guess a /root workspace path."
+                    f"Execution workspace: {workspace}. Resolve relative paths from here."
                 )
+                repository = workspace / "task" / "repo"
+                if repository.is_dir():
+                    harness_context += f" The repository is at {repository}."
             prompt_flag = (
                 "--system-prompt"
                 if self.system_prompt_mode == "replace"

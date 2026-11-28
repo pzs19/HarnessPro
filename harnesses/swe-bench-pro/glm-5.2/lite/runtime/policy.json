@@ -1,0 +1,117 @@
+{
+  "version": 1,
+  "default_profile": "standard",
+  "session_context": "The public task is a repository repair contract. Trace public behavior through the real implementation, make the smallest coherent production patch, and validate it with the strongest relevant repository test or direct task-shaped check available. Batch independent searches and reads, avoid repeating unchanged commands, preserve unrelated files, and inspect the final diff before finishing. Do not substitute mocks, lower-level dependencies, or look-alike implementations for a named public interface unless the task explicitly permits it.",
+  "codex": {
+    "model_instructions_file": "model_instructions.md",
+    "model_verbosity": "low",
+    "disabled_features": [
+      "apps",
+      "auth_elicitation",
+      "browser_use",
+      "browser_use_external",
+      "browser_use_full_cdp_access",
+      "computer_use",
+      "fast_mode",
+      "goals",
+      "image_generation",
+      "in_app_browser",
+      "multi_agent",
+      "personality",
+      "plugins",
+      "remote_plugin",
+      "shell_snapshot",
+      "skill_mcp_dependency_install",
+      "tool_call_mcp_elicitation",
+      "tool_suggest",
+      "workspace_dependencies"
+    ]
+  },
+  "tool_output": {
+    "history_token_limit": 900,
+    "max_chars": 4400,
+    "head_chars": 2800,
+    "tail_chars": 900,
+    "rtk_enabled": true
+  },
+  "profiles": {
+    "compact": {
+      "reasoning_effort": "high",
+      "economy_after_tools": 10,
+      "strict_after_tools": 24,
+      "finalize_after_tools": 48,
+      "strict_reminder_every": 6
+    },
+    "lean": {
+      "reasoning_effort": "high",
+      "economy_after_tools": 16,
+      "strict_after_tools": 36,
+      "finalize_after_tools": 65,
+      "strict_reminder_every": 8
+    },
+    "standard": {
+      "reasoning_effort": "high",
+      "economy_after_tools": 22,
+      "strict_after_tools": 50,
+      "finalize_after_tools": 88,
+      "strict_reminder_every": 10
+    },
+    "deep": {
+      "reasoning_effort": "high",
+      "economy_after_tools": 24,
+      "strict_after_tools": 58,
+      "finalize_after_tools": 84,
+      "strict_reminder_every": 12
+    },
+    "research": {
+      "reasoning_effort": "high",
+      "economy_after_tools": 20,
+      "strict_after_tools": 54,
+      "finalize_after_tools": 80,
+      "strict_reminder_every": 10
+    }
+  },
+  "classifier": {
+    "type": "model",
+    "model": "glm-5.2",
+    "reasoning_effort": "low",
+    "transport": "anthropic",
+    "fallback_profile": "standard",
+    "rubric_file": "profile_rubric.md",
+    "timeout_s": 180,
+    "max_attempts": 3,
+    "max_output_tokens": 8192,
+    "samples": 1,
+    "max_task_chars": 24000
+  },
+  "fresh_review": {
+    "timeout_s": 900,
+    "reasoning_effort": "max",
+    "review_tool_budget": 8,
+    "reset_tool_budget": true,
+    "profile_tool_ranges": {
+      "compact": {
+        "min_tools": 1,
+        "max_tools": 54
+      },
+      "lean": {
+        "min_tools": 1,
+        "max_tools": 71
+      },
+      "standard": {
+        "min_tools": 52,
+        "max_tools": 66
+      },
+      "deep": {
+        "min_tools": 68,
+        "max_tools": 82
+      },
+      "research": {
+        "min_tools": 64,
+        "max_tools": 78
+      }
+    }
+  },
+  "confidence_overrides": [],
+  "rules": []
+}

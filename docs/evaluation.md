@@ -18,7 +18,7 @@ uv run python scripts/prepare_runtime.py
 This creates a local `.venv`; the commands below use it through `uv run`.
 The preparation command restores executable permissions on bundled runtime
 tools and verification helpers, including after a ZIP download.
-The bundle includes nine harnesses, the three evaluation runners, their helper
+The bundle includes 18 harnesses, the three evaluation runners, their helper
 scripts and Python modules, task-ID manifests, and the ProgramBench/Pier evaluator
 source. It does **not** include benchmark data, task or grader Docker images,
 model weights or services, API endpoints, or credentials. Configure and obtain
@@ -116,14 +116,10 @@ Use a fresh `--run-dir` for each benchmark and mode. All three runners accept
 is read from the environment by Pier at runtime; keep it out of shell history
 and shared logs.
 
-The released evaluation entry points support Codex and Claude Code on
-Terminal-Bench 2 and SWE-bench Pro. ProgramBench's supplied runner uses Codex.
-See [Claude Code setup](claude-code.md) for the container build, native CLI
-setup, and explicit endpoint configuration. SWE-bench Pro defaults to a
-1200-second solver limit for GPT-5.5 and 7200 seconds for `--model GLM-5.2`.
-The paper's GLM-5.2 evolved harness snapshots are not included in this release.
-Using the GPT-5.5 harness files with the Claude Code backend does not reproduce
-those GLM-5.2 results.
+All three evaluation runners support Codex and Claude Code. See
+[GLM-5.2 evaluation](claude-code.md#glm-52-evaluation) for the Claude Code
+commands and backend requirements. SWE-bench Pro defaults to a 1200-second
+solver limit for GPT-5.5 and 7200 seconds for GLM-5.2.
 
 ## Harness design
 
@@ -144,16 +140,17 @@ HarnessPro/
 ├── README.md, pyproject.toml, uv.lock
 ├── docs/                       # evaluation and backend setup
 ├── harnesses/
-│   ├── terminal-bench-2/{lite,medium,heavy}/
-│   ├── swe-bench-pro/{lite,medium,heavy}/
-│   └── programbench/{lite,medium,heavy}/
+│   ├── terminal-bench-2/
+│   ├── swe-bench-pro/
+│   └── programbench/
 ├── scripts/                    # evaluation runners and preparation tools
 ├── splits/                     # evaluation task ID manifests
 ├── src/rho/                    # harness runtime and benchmark adapters
 └── third_party/                # ProgramBench and Pier evaluator source
 ```
 
-Each `harnesses/<benchmark>/<mode>/` contains its task-facing `README.md`
+Each benchmark has three GPT-5.5 modes and three GLM-5.2 modes under `glm-5.2/`.
+Each mode directory has a task-facing `README.md`
 and `runtime/` policy, instructions, and hook. Some modes also contain a
 verification helper or checklist. Generated runs, caches, Docker images,
 benchmark task inputs, and credentials are not part of this package.

@@ -4,11 +4,11 @@ runs or evaluations.
 
 Profiles:
 
-- `compact`: low reasoning; converge near 4 tool calls and stop near 8.
-- `lean`: low reasoning; converge near 10 calls and stop near 16.
-- `standard`: medium reasoning; converge near 26 calls and stop near 38.
-- `deep`: high reasoning; converge near 30 calls and stop near 48.
-- `research`: high reasoning with about 40 calls for source reconstruction.
+- `compact`: low reasoning; converge near 4 tool calls and stop near 14.
+- `lean`: low reasoning; converge near 10 calls and stop near 22.
+- `standard`: medium reasoning; converge near 26 calls and stop near 44.
+- `deep`: high reasoning; converge near 30 calls and stop near 54.
+- `research`: high reasoning with up to 46 calls for source reconstruction.
 
 Evidence rules
 

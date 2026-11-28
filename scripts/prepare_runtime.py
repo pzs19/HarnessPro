@@ -6,12 +6,14 @@ from pathlib import Path
 
 def main() -> int:
     root = Path(__file__).resolve().parents[1]
+    swe_harnesses = root / "harnesses/swe-bench-pro"
     executables = [
         root / "third_party/rtk-bin/rtk",
         root / "scripts/swebench-pro-toolchain-bin/go",
         root / "scripts/run_programbench_codex_task.sh",
         *(
-            root / "harnesses/swe-bench-pro" / mode / "bin/repair-verify"
+            family / mode / "bin/repair-verify"
+            for family in (swe_harnesses, swe_harnesses / "glm-5.2")
             for mode in ("lite", "medium", "heavy")
         ),
     ]

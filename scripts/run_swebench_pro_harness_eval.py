@@ -2692,7 +2692,7 @@ def parse_args() -> argparse.Namespace:
         help="Reasoning-only selection over a static Codex Harness (Empty or RHO); no additional Solver prompt, hook or output-policy changes.",
     )
     parser.add_argument("--paper-harness-id")
-    parser.add_argument("--codex-config", type=Path, required=True)
+    parser.add_argument("--codex-config", type=Path)
     parser.add_argument(
         "--codex-binary",
         default="codex",
@@ -2987,6 +2987,8 @@ def _validate_reasoning_only_routing(
 
 def main() -> int:
     args = parse_args()
+    if args.agent_backend == "codex" and args.codex_config is None:
+        raise SystemExit("Codex requires --codex-config")
     if args.agent_backend == "claude-code":
         if not args.claude_code_ccr_url or not args.claude_code_client_key:
             raise SystemExit(
@@ -3052,7 +3054,7 @@ def _main_locked(args: argparse.Namespace, run_dir: Path) -> int:
     docker_info = _configure_docker_command(args.docker_command)
     dataset_path = args.dataset.resolve()
     heldout_path = args.heldout_ids.resolve()
-    codex_config_path = args.codex_config.resolve()
+    codex_config_path = args.codex_config.resolve() if args.codex_config else None
     cache_root = args.cache_root.resolve()
     work_root = args.work_root.resolve() / run_dir.name
     transport_state_dir = (
@@ -3089,6 +3091,12 @@ def _main_locked(args: argparse.Namespace, run_dir: Path) -> int:
         if args.routing_policy_dir is not None else None
     )
     runtime_policy = routing_policy or harness_runtime_policy
+    classifier = runtime_policy.classifier if runtime_policy is not None else None
+    if codex_config_path is None and (
+        args.codex_base_url_override
+        or (classifier is not None and classifier.transport in {"codex", "responses"})
+    ):
+        raise SystemExit("The Responses provider requires --codex-config")
     runtime_hooks_enabled = harness_runtime_policy is not None
     runtime_state_root = run_dir / "runtime_state"
     runtime_hook_script: Path | None = None
@@ -3305,8 +3313,8 @@ def _main_locked(args: argparse.Namespace, run_dir: Path) -> int:
             if args.agent_backend == "codex"
             else None
         ),
-        "codex_config": str(codex_config_path),
-        "codex_config_sha256": _file_sha256(codex_config_path),
+        "codex_config": str(codex_config_path) if codex_config_path else None,
+        "codex_config_sha256": _file_sha256(codex_config_path) if codex_config_path else None,
         "codex_base_url_override": args.codex_base_url_override,
         "claude_code": (
             {
@@ -3418,34 +3426,36 @@ def _main_locked(args: argparse.Namespace, run_dir: Path) -> int:
         run_dir / "reports" / "solver_environment.json",
         _solver_environment_report(solver_env_overrides),
     )
-    shutil.copy2(codex_config_path, run_dir / "codex_config.base.toml")
     provider_codex_config_path = codex_config_path
+    if codex_config_path is not None:
+        shutil.copy2(codex_config_path, run_dir / "codex_config.base.toml")
     if args.codex_base_url_override:
         provider_codex_config_path = _render_codex_base_url_override(
             codex_config_path,
             output=run_dir / "codex_config.provider.toml",
             base_url=args.codex_base_url_override,
         )
-    solver_codex_config_path = provider_codex_config_path
-    if transport_state_dir is not None:
-        solver_codex_config_path = _render_codex_transport_trace_header(
-            provider_codex_config_path,
-            output=run_dir / "codex_config.solver.toml",
-        )
-    runtime_codex_config_path = solver_codex_config_path
-    if runtime_hooks_enabled:
-        assert runtime_hook_script is not None
-        runtime_codex_config_path = render_runtime_codex_config(
-            solver_codex_config_path,
-            output=run_dir / "codex_config.toml",
-            policy=runtime_policy,
-            hook_script=runtime_hook_script,
-            rtk_binary=runtime_rtk_binary,
-            runtime_state_root=runtime_state_root,
-        )
-    else:
-        shutil.copy2(solver_codex_config_path, run_dir / "codex_config.toml")
-        runtime_codex_config_path = run_dir / "codex_config.toml"
+    runtime_codex_config_path = provider_codex_config_path
+    if provider_codex_config_path is not None:
+        solver_codex_config_path = provider_codex_config_path
+        if transport_state_dir is not None:
+            solver_codex_config_path = _render_codex_transport_trace_header(
+                provider_codex_config_path,
+                output=run_dir / "codex_config.solver.toml",
+            )
+        if runtime_hooks_enabled:
+            assert runtime_hook_script is not None
+            runtime_codex_config_path = render_runtime_codex_config(
+                solver_codex_config_path,
+                output=run_dir / "codex_config.toml",
+                policy=runtime_policy,
+                hook_script=runtime_hook_script,
+                rtk_binary=runtime_rtk_binary,
+                runtime_state_root=runtime_state_root,
+            )
+        else:
+            shutil.copy2(solver_codex_config_path, run_dir / "codex_config.toml")
+            runtime_codex_config_path = run_dir / "codex_config.toml"
     if (
         repo_cache.cache_mode == CLEAN_HISTORY_CACHE_MODE
         and args.agent_backend == "codex"

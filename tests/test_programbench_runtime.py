@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import csv
 import importlib
+from io import BytesIO
 import json
 import os
 from pathlib import Path
 import re
 import runpy
+import subprocess
+import tarfile
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -49,6 +53,46 @@ class ProgramBenchRuntime(unittest.TestCase):
             module, name = value.split(":")
             self.assertTrue(isinstance(getattr(importlib.import_module(module), name), type))
 
+    def test_grader_reads_declared_pytest_prerequisites(self) -> None:
+        from programbench.eval.grader_dependencies import python_fixture_metadata
+
+        path = self.root / "fixtures.tar.gz"
+        source = b"""import pytest
+@pytest.mark.dependency(name="setup")
+def test_setup(): ...
+@pytest.mark.dependency(depends=["setup"])
+def test_result(): ...
+"""
+        with tarfile.open(path, "w:gz") as bundle:
+            member = tarfile.TarInfo("tests/test_sample.py")
+            member.size = len(source)
+            bundle.addfile(member, BytesIO(source))
+        metadata = python_fixture_metadata(path)["prerequisites"]
+        self.assertEqual([(row["alias"], row["depends"]) for row in metadata],
+                         [("setup", []), ("test_result", ["setup"])])
+
+    def test_grader_proxy_is_optional_and_only_maps_an_explicit_host_gateway(self) -> None:
+        from programbench.eval.eval import Evaluator
+
+        evaluator = object.__new__(Evaluator)
+        evaluator.docker_cpus = 1
+        for proxy, uses_gateway in (
+            ("", False),
+            ("http://proxy.example.test", False),
+            ("http://host.docker.internal", True),
+        ):
+            with self.subTest(proxy=proxy), patch.dict(os.environ, {
+                "PROGRAMBENCH_EVALUATOR_PROXY_URL": proxy,
+            }, clear=True), patch(
+                "programbench.eval.eval.ContainerEnvironment",
+            ) as container, patch.object(evaluator, "_run_step") as run_step:
+                environment = evaluator._new_env("grader-test")
+                arguments = container.call_args.kwargs
+                self.assertEqual(arguments["env"].get("HTTPS_PROXY", ""), proxy)
+                self.assertEqual("--add-host" in arguments["run_args"], uses_gateway)
+                evaluator._verify_grader_proxy(environment, [])
+                self.assertEqual(run_step.call_count, int(bool(proxy)))
+
     def test_mounted_codex_keeps_hook_flags_and_skips_installation(self) -> None:
         for config, expects_trust in ((None, False), ('[[hooks.PreToolUse]]', True)):
             with self.subTest(config=config):
@@ -79,6 +123,33 @@ class ProgramBenchRuntime(unittest.TestCase):
         self.assertEqual(self.environment_class.select_mounts(defaults, [binary]), [*defaults, binary])
         verifier_only = [defaults[1]]
         self.assertEqual(self.environment_class.select_mounts(defaults, verifier_only), verifier_only)
+
+    def test_claude_binds_its_runtime_inputs_read_only(self) -> None:
+        runner = runpy.run_path(str(ROOT / "scripts/run_programbench_eval.py"))
+        task_dir = self.root / "task"
+        task_dir.mkdir()
+        (task_dir / "task.toml").write_text(
+            "[agent]\ntimeout_sec = 1\n[environment]\ncpus = 1\nmemory_mb = 128\n",
+        )
+        args = SimpleNamespace(
+            claude_code_task_image=None,
+            claude_code_binary=self.root / "claude",
+            harness_dir=self.root / "harness, snapshot",
+            docker_executable="docker",
+        )
+        runtime_dir = self.root / "runtime"
+        failure = subprocess.CalledProcessError(125, ["docker", "run"])
+        with patch("subprocess.run", side_effect=[failure, None]) as docker:
+            with self.assertRaises(subprocess.CalledProcessError):
+                runner["solve_with_claude"](args, {"image_name": "test"}, task_dir, self.root, runtime_dir)
+        command = docker.call_args_list[0].args[0]
+        mounts = [next(csv.reader([command[i + 1]])) for i, arg in enumerate(command) if arg == "--mount"]
+        self.assertEqual(mounts, [
+            ["type=bind", f"source={args.harness_dir}", "target=/harness", "readonly"],
+            ["type=bind", f"source={runtime_dir}", "target=/harness-runtime", "readonly"],
+            ["type=bind", f"source={args.claude_code_binary}", "target=/usr/local/bin/claude", "readonly"],
+        ])
+        self.assertEqual(command[command.index("--network") + 1], "none")
 
     def test_downloading_existing_bind_artifacts_does_not_copy_onto_itself(self) -> None:
         artifact = self.root / "submission.tar.gz"

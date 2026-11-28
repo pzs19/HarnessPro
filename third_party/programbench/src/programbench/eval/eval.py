@@ -34,6 +34,7 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
 from junitparser import Error, Failure, JUnitXml, Skipped
 from pydantic import BaseModel, ConfigDict
@@ -646,7 +647,7 @@ except subprocess.TimeoutExpired:
         if serial_pytest:
             env["PYTEST_XDIST_AUTO_NUM_WORKERS"] = "1"
         run_args = [*DOCKER_RUN_ARGS, "--init"]
-        if proxy_url:
+        if proxy_url and urlsplit(proxy_url).hostname == "host.docker.internal":
             run_args.extend(["--add-host", "host.docker.internal:host-gateway"])
         return ContainerEnvironment(
             image=image,
@@ -757,24 +758,14 @@ except subprocess.TimeoutExpired:
         # Generated ProgramBench test scripts install these packages at the
         # start of *every* hidden-test branch. On restricted or high-latency
         # networks that can stall each branch before pytest ever starts and
-        # surface as results_read_failed. Install the complete evaluator
-        # toolchain once in the post-compile image, through an explicitly
-        # configured host proxy, then make branch-local pip calls offline.
+        # surface as results_read_failed. Install the evaluator dependencies
+        # once in the post-compile image, then make branch-local pip calls offline.
         #
         # This happens only after compile.sh has run with internet blocked, so
         # submissions cannot use the evaluator proxy to fetch build inputs.
-        proxy_url = os.environ.get("PROGRAMBENCH_EVALUATOR_PROXY_URL", "").strip()
-        proxy_prefix = ""
-        if proxy_url:
-            quoted_proxy = shlex.quote(proxy_url)
-            proxy_prefix = (
-                f"HTTP_PROXY={quoted_proxy} HTTPS_PROXY={quoted_proxy} "
-                f"http_proxy={quoted_proxy} https_proxy={quoted_proxy} "
-            )
         dependencies = " ".join(shlex.quote(item) for item in self._evaluator_dependencies())
         evaluator_install = self._run_step(
-            proxy_prefix
-            + "pip3 install -q --disable-pip-version-check "
+            "pip3 install -q --disable-pip-version-check "
             "--index-url https://pypi.org/simple --retries 5 --timeout 60 "
             + dependencies,
             env=env,
@@ -865,8 +856,8 @@ except subprocess.TimeoutExpired:
         )
 
     def _verify_grader_proxy(self, env: ContainerEnvironment, log_buf: list[dict]) -> None:
-        # Run inside the actual grader container, not only on the host. Do not
-        # print proxy credentials or permit an accidental direct connection.
+        if not os.environ.get("PROGRAMBENCH_EVALUATOR_PROXY_URL", "").strip():
+            return
         probe = '''import os, time, urllib.request
 proxy = os.environ.get("HTTPS_PROXY", "")
 if not proxy:

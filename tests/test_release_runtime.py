@@ -11,6 +11,7 @@ import runpy
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -52,9 +53,33 @@ class ReleaseEntryPoints(unittest.TestCase):
             42,
         )
 
+    def test_tb2_cleans_up_when_docker_start_fails(self) -> None:
+        from rho.datasets.terminal_bench_2 import runtime
+
+        task = SimpleNamespace(
+            id="sample", _docker_pull="missing",
+            _config=SimpleNamespace(docker_image="sample:latest", cpus=1, memory="1G"),
+        )
+        with (
+            tempfile.TemporaryDirectory() as workdir,
+            patch.object(runtime, "container") as docker,
+            patch.object(runtime, "cleanup") as cleanup,
+        ):
+            docker.start_container.side_effect = RuntimeError("Docker quota reached")
+            with self.assertRaisesRegex(RuntimeError, "Docker quota reached"):
+                runtime.TerminalBench2RuntimeSession(task, Path(workdir)).__enter__()
+            docker.Volume.assert_called_once_with(
+                host=Path(workdir).resolve(), container="/host-ws", mode="rw",
+            )
+            self.assertEqual(docker.start_container.call_args.kwargs["volumes"],
+                             [docker.Volume.return_value])
+            name = docker.start_container.call_args.args[0]
+            docker.rm_force.assert_called_once_with(name)
+            cleanup.unregister.assert_called_once_with(name)
+
     def test_all_released_policies_load_with_their_referenced_files(self) -> None:
-        policies = sorted((ROOT / "harnesses").glob("*/*/runtime/policy.json"))
-        self.assertEqual(len(policies), 9)
+        policies = sorted((ROOT / "harnesses").glob("**/runtime/policy.json"))
+        self.assertEqual(len(policies), 18)
         for source in policies:
             with self.subTest(source=source.relative_to(ROOT)):
                 self.assertIsNotNone(load_runtime_policy(source.parent.parent))

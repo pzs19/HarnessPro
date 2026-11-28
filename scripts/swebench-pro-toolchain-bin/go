@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Keep dependency transport reproducible when tasks set GOPROXY themselves.
 wrapper_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repo_dir=$(cd -- "$wrapper_dir/../.." && pwd)
 toolchain_root=${RHO_GO_TOOLCHAIN_ROOT:-"$repo_dir/third_party/toolchains"}
@@ -22,7 +21,9 @@ if [[ ! -x "$real_go" ]]; then
   exit 127
 fi
 
-export GOPROXY=${RHO_GOPROXY_CHAIN:-"https://goproxy.cn|https://mirrors.aliyun.com/goproxy/|https://goproxy.io|direct"}
+if [[ -n "${RHO_GOPROXY_CHAIN:-}" ]]; then
+  export GOPROXY=$RHO_GOPROXY_CHAIN
+fi
 export GOSUMDB=${RHO_GOSUMDB:-sum.golang.org}
 export GOTOOLCHAIN=${RHO_GOTOOLCHAIN:-local}
 

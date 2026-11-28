@@ -1,0 +1,89 @@
+{
+  "version": 1,
+  "default_profile": "standard",
+  "session_context": "Harness guidance is loaded; do not inventory harness/. Read task/prompt.md and identify the required artifact paths, interfaces, preservation constraints and final state. Use the specified host-to-container pattern and named tools or APIs. Make one discriminating probe, then implement a bounded plan. Write the first plausible deliverable to its actual target path early; do not leave completed work only in a host script or final message. Batch independent checks and reuse their evidence. Budget dependency setup and reserve the final third of calls for delivery, a task-shaped check and one focused repair. Measure explicit numerical or performance requirements rather than assuming a smoke test proves them. Preserve required state after verification; do not reset working services or add convenience behavior that changes the specified interface. Finish when the public contract is supported, without unsolicited documentation or a second review session.",
+  "codex": {
+    "model_instructions_file": "model_instructions.md",
+    "model_verbosity": "low",
+    "disabled_features": [
+      "apps",
+      "auth_elicitation",
+      "browser_use",
+      "browser_use_external",
+      "browser_use_full_cdp_access",
+      "computer_use",
+      "fast_mode",
+      "goals",
+      "image_generation",
+      "in_app_browser",
+      "multi_agent",
+      "personality",
+      "plugins",
+      "remote_plugin",
+      "shell_snapshot",
+      "skill_mcp_dependency_install",
+      "tool_call_mcp_elicitation",
+      "tool_suggest",
+      "workspace_dependencies"
+    ]
+  },
+  "tool_output": {
+    "history_token_limit": 750,
+    "max_chars": 3200,
+    "head_chars": 1900,
+    "tail_chars": 700,
+    "rtk_enabled": true
+  },
+  "profiles": {
+    "compact": {
+      "reasoning_effort": "medium",
+      "economy_after_tools": 6,
+      "strict_after_tools": 16,
+      "finalize_after_tools": 26,
+      "strict_reminder_every": 4
+    },
+    "lean": {
+      "reasoning_effort": "high",
+      "economy_after_tools": 8,
+      "strict_after_tools": 20,
+      "finalize_after_tools": 32,
+      "strict_reminder_every": 4
+    },
+    "standard": {
+      "reasoning_effort": "high",
+      "economy_after_tools": 10,
+      "strict_after_tools": 28,
+      "finalize_after_tools": 44,
+      "strict_reminder_every": 4
+    },
+    "deep": {
+      "reasoning_effort": "high",
+      "economy_after_tools": 12,
+      "strict_after_tools": 30,
+      "finalize_after_tools": 48,
+      "strict_reminder_every": 4
+    },
+    "research": {
+      "reasoning_effort": "high",
+      "economy_after_tools": 12,
+      "strict_after_tools": 30,
+      "finalize_after_tools": 48,
+      "strict_reminder_every": 4
+    }
+  },
+  "classifier": {
+    "type": "model",
+    "model": "glm-5.2",
+    "reasoning_effort": "low",
+    "transport": "anthropic",
+    "fallback_profile": "standard",
+    "rubric_file": "profile_rubric.md",
+    "timeout_s": 120,
+    "max_attempts": 3,
+    "max_output_tokens": 8192,
+    "samples": 1,
+    "max_task_chars": 24000
+  },
+  "confidence_overrides": [],
+  "rules": []
+}

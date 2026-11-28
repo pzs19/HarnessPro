@@ -4,6 +4,9 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .ruff_cache/
+.env
+.env.*
+/.smoke/
 runs/
 cache/
 *.zip

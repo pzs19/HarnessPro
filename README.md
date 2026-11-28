@@ -28,14 +28,19 @@ Terminal-Bench 2, SWE-bench Pro, and ProgramBench.
 **Lite** favors lower cost, **Medium** balances performance and cost, and
 **Heavy** prioritizes task performance. Choose one mode per agent run.
 
-| Benchmark | Lite | Medium | Heavy |
-| :-- | :--: | :--: | :--: |
-| Terminal-Bench 2 | [Harness](harnesses/terminal-bench-2/lite/) | [Harness](harnesses/terminal-bench-2/medium/) | [Harness](harnesses/terminal-bench-2/heavy/) |
-| SWE-bench Pro | [Harness](harnesses/swe-bench-pro/lite/) | [Harness](harnesses/swe-bench-pro/medium/) | [Harness](harnesses/swe-bench-pro/heavy/) |
-| ProgramBench | [Harness](harnesses/programbench/lite/) | [Harness](harnesses/programbench/medium/) | [Harness](harnesses/programbench/heavy/) |
+| Benchmark | Model and backend | Lite | Medium | Heavy |
+| :-- | :-- | :--: | :--: | :--: |
+| Terminal-Bench 2 | GPT-5.5 / Codex | [Harness](harnesses/terminal-bench-2/lite/) | [Harness](harnesses/terminal-bench-2/medium/) | [Harness](harnesses/terminal-bench-2/heavy/) |
+| Terminal-Bench 2 | GLM-5.2 / Claude Code | [Harness](harnesses/terminal-bench-2/glm-5.2/lite/) | [Harness](harnesses/terminal-bench-2/glm-5.2/medium/) | [Harness](harnesses/terminal-bench-2/glm-5.2/heavy/) |
+| SWE-bench Pro | GPT-5.5 / Codex | [Harness](harnesses/swe-bench-pro/lite/) | [Harness](harnesses/swe-bench-pro/medium/) | [Harness](harnesses/swe-bench-pro/heavy/) |
+| SWE-bench Pro | GLM-5.2 / Claude Code | [Harness](harnesses/swe-bench-pro/glm-5.2/lite/) | [Harness](harnesses/swe-bench-pro/glm-5.2/medium/) | [Harness](harnesses/swe-bench-pro/glm-5.2/heavy/) |
+| ProgramBench | GPT-5.5 / Codex | [Harness](harnesses/programbench/lite/) | [Harness](harnesses/programbench/medium/) | [Harness](harnesses/programbench/heavy/) |
+| ProgramBench | GLM-5.2 / Claude Code | [Harness](harnesses/programbench/glm-5.2/lite/) | [Harness](harnesses/programbench/glm-5.2/medium/) | [Harness](harnesses/programbench/glm-5.2/heavy/) |
 
 Each harness contains task instructions and a `runtime/` policy with its
 associated hooks. Some also include a verification helper or checklist.
+See [GLM-5.2 evaluation](docs/claude-code.md#glm-52-evaluation) for Claude Code
+commands.
 
 <a id="install"></a>
 
@@ -134,7 +139,7 @@ See [runtime notes](docs/evaluation.md#runtime-notes) for backend-specific setti
 ## Repository layout
 
 ```text
-harnesses/      # nine released harnesses across three benchmarks
+harnesses/      # GPT-5.5 and GLM-5.2 harnesses across three benchmarks
 scripts/        # evaluation runners and preparation tools
 splits/         # evaluation task-ID manifests
 src/rho/        # agent adapters, runtime policies, and result accounting

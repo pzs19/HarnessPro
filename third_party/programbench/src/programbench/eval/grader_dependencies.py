@@ -96,3 +96,41 @@ def declared_go_toolchains(archives: list[Path]) -> list[str]:
                 for value in values:
                     record(value)
     return sorted(versions, key=lambda v: tuple(int(p) for p in v[2:].split(".")))
+
+
+def python_fixture_metadata(archive: Path) -> dict:
+    prerequisites = []
+    with tarfile.open(archive, mode="r|gz") as bundle:
+        for member in bundle:
+            if not member.isfile() or not member.name.endswith(".py") or member.size > 2_000_000:
+                continue
+            try:
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore", SyntaxWarning)
+                    tree = ast.parse(bundle.extractfile(member).read())
+            except SyntaxError:
+                continue
+            module = ".".join(Path(member.name).with_suffix("").parts)
+            for function in ast.walk(tree):
+                if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    continue
+                for decorator in function.decorator_list:
+                    if not isinstance(decorator, ast.Call) or not isinstance(decorator.func, ast.Attribute):
+                        continue
+                    if decorator.func.attr != "dependency":
+                        continue
+                    keywords = {item.arg: item.value for item in decorator.keywords}
+                    try:
+                        alias = ast.literal_eval(keywords["name"]) if "name" in keywords else function.name
+                        depends = ast.literal_eval(keywords["depends"]) if "depends" in keywords else []
+                    except (ValueError, TypeError, SyntaxError):
+                        continue
+                    if (isinstance(alias, str) and isinstance(depends, (list, tuple))
+                            and all(isinstance(dep, str) for dep in depends)):
+                        prerequisites.append({
+                            "module": module,
+                            "function": function.name,
+                            "alias": alias,
+                            "depends": list(depends),
+                        })
+    return {"prerequisites": prerequisites}

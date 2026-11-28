@@ -1,0 +1,40 @@
+{
+  "env": {
+    "BASH_MAX_OUTPUT_LENGTH": "4500",
+    "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "131072"
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/bin/python3 /harness/runtime/claude_hook.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/bin/python3 /harness/runtime/claude_hook.py",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Read",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/bin/python3 /harness/runtime/glm52_image_read_guard.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

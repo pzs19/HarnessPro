@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run resumable, infrastructure-aware ProgramBench evaluations through Pier."""
+"""Run resumable ProgramBench evaluations with Codex or Claude Code."""
 
 from __future__ import annotations
 
@@ -7,9 +7,11 @@ import argparse
 from contextlib import nullcontext
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import csv
 from datetime import datetime, timezone
 import fcntl
 import hashlib
+from io import StringIO
 import json
 import os
 from pathlib import Path
@@ -21,11 +23,13 @@ import tempfile
 import time
 import threading
 from typing import Any
+from uuid import uuid4
 
 from programbench.utils.load_data import get_ignored_tests, load_all_instances
 
 from rho.agent.codex import CodexAgent
 from rho.agent.codex_pool import configure_global_codex_pool
+from rho.datasets.programbench import claude_relay
 from rho.datasets.programbench.trial_results import aggregate_attempts, read_json, write_json
 from rho.datasets.programbench.results import (
     aggregate_formal,
@@ -39,6 +43,8 @@ from rho.datasets.programbench.grading import (
 )
 from rho.harness_runtime import HarnessRuntimePolicy, ProfileSelection, load_runtime_policy
 from rho.observability import annotate_trajectory, trajectory_metrics
+from rho.pricing import estimate_usage_cost
+from rho.stores.harness import FilesystemHarnessStore
 from rho.stores.trajectory import FilesystemTrajectoryStore
 
 
@@ -47,9 +53,7 @@ def now_iso() -> str:
 
 
 def grader_go_proxy() -> str:
-    return os.environ.get("RHO_PROGRAMBENCH_GO_PROXY", "").strip() or (
-        "https://goproxy.cn|https://proxy.golang.org|direct"
-    )
+    return os.environ.get("RHO_PROGRAMBENCH_GO_PROXY", "").strip()
 
 
 def parse_args() -> argparse.Namespace:
@@ -59,7 +63,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--tasks-root", type=Path, required=True)
     parser.add_argument("--programbench-root", type=Path, required=True)
     parser.add_argument("--docker-executable", type=Path, required=True)
-    parser.add_argument("--model", default="gpt-5.5")
+    parser.add_argument("--agent-backend", choices=("codex", "claude-code"), default="codex")
+    parser.add_argument("--model")
+    claude_source = parser.add_mutually_exclusive_group()
+    claude_source.add_argument("--claude-code-binary", type=Path)
+    claude_source.add_argument("--claude-code-task-image",
+                               help="Single task image with Claude Code at /usr/local/bin/claude.")
+    parser.add_argument("--claude-code-model-alias")
     parser.add_argument("--reasoning-effort", default="high")
     parser.add_argument("--harness-dir", type=Path)
     parser.add_argument("--concurrency", type=int, default=5)
@@ -106,7 +116,14 @@ def parse_args() -> argparse.Namespace:
             "tests, task identity, and the reference executable are never included."
         ),
     )
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.agent_backend == "claude-code":
+        if args.harness_dir is None or not (args.claude_code_binary or args.claude_code_task_image):
+            parser.error("Claude Code requires --harness-dir and a Claude Code binary or task image")
+        if args.classify_only:
+            parser.error("--classify-only requires Codex")
+    args.model = args.model or ("glm-5.2" if args.agent_backend == "claude-code" else "gpt-5.5")
+    return args
 
 
 def safe_task_id(task_id: str) -> str:
@@ -661,18 +678,15 @@ def _evaluation_for(
             }
         )
         evaluator_proxy = os.environ.get("RHO_PROGRAMBENCH_EVALUATOR_PROXY_URL", "").strip()
-        if not evaluator_proxy:
-            host_proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy") or ""
-            evaluator_proxy = re.sub(
-                r"(?<=://)(?:127\.0\.0\.1|localhost)(?=[:/])",
-                "host.docker.internal",
-                host_proxy,
-            )
         if evaluator_proxy:
             env["PROGRAMBENCH_EVALUATOR_PROXY_URL"] = evaluator_proxy
+        else:
+            env.pop("PROGRAMBENCH_EVALUATOR_PROXY_URL", None)
         go_proxy = grader_go_proxy()
         if go_proxy:
             env["PROGRAMBENCH_GO_PROXY"] = go_proxy
+        else:
+            env.pop("PROGRAMBENCH_GO_PROXY", None)
         started = time.monotonic()
         timed_out = False
         with log_path.open("w", encoding="utf-8") as log:
@@ -1458,6 +1472,8 @@ def initialize_grading(args: argparse.Namespace, instances: dict[str, Any], task
                "test_timeout_reporting_boundary": "whole signal budget is cumulative across setup/call/teardown; pause only for pytest reporting to prevent timeout escaping as internal error",
                "grader_go_selection": "raise only an older default launcher to declared minimum release; preserve newer native Go, go.mod and automatic selection",
                "maximum_pytest_workers": min(args.concurrency, args.grader_concurrency) * args.branch_workers * args.pytest_workers}
+    if hasattr(args, "solver_config"):
+        content["solver"] = args.solver_config
     args.grader_manifest = args.run_dir / "reports" / "grading_manifest.json"
     existing = read_json(args.grader_manifest)
     if existing is not None and existing != content:
@@ -1472,6 +1488,208 @@ def initialize_grading(args: argparse.Namespace, instances: dict[str, Any], task
     write_json(args.grader_manifest, content)
 
 
+def prepare_claude_runtime(directory: Path) -> None:
+    directory.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        ["cc", "-static", "-O2", str(Path(__file__).with_name("programbench_offline_shell.c")),
+         "-o", str(directory / "bash")],
+        check=True,
+    )
+    shutil.copyfile(claude_relay.__file__, directory / "claude_relay.py")
+
+
+def readonly_bind_mount(source: Path, target: str) -> str:
+    option = StringIO()
+    csv.writer(option).writerow(("type=bind", f"source={source}", f"target={target}", "readonly"))
+    return option.getvalue().rstrip("\r\n")
+
+
+def solve_with_claude(
+    args: argparse.Namespace,
+    task: dict,
+    task_dir: Path,
+    output: Path,
+    runtime_dir: Path,
+) -> dict:
+    import tomllib
+
+    config = tomllib.loads((task_dir / "task.toml").read_text())
+    timeout = int(config["agent"]["timeout_sec"])
+    image = args.claude_code_task_image or f'{task["image_name"]}:task_cleanroom_v6'
+    container = f"programbench-claude-{uuid4().hex}"
+    mounts = [
+        "--mount", readonly_bind_mount(args.harness_dir, "/harness"),
+        "--mount", readonly_bind_mount(runtime_dir, "/harness-runtime"),
+    ]
+    if args.claude_code_binary is not None:
+        mounts.extend(["--mount", readonly_bind_mount(args.claude_code_binary, "/usr/local/bin/claude")])
+    session_log = output / "claude.jsonl"
+    with (output / "docker.log").open("wb") as log:
+        def docker(*command, timeout=120, **kwargs):
+            return subprocess.run(
+                [str(args.docker_executable), *command],
+                stderr=log, timeout=timeout, **kwargs,
+            )
+
+        relay = None
+        try:
+            docker(
+                "run", "-d", "--rm", "--network", "none", "--name", container,
+                "--cpus", str(config["environment"]["cpus"]),
+                "--memory", f'{config["environment"]["memory_mb"]}m',
+                *mounts,
+                "--entrypoint", "/bin/sh", image, "-c", f"sleep {timeout + 1800}",
+                check=True, stdout=log, timeout=300,
+            )
+            user = ("exec", "-u", "agent", "-w", "/workspace")
+            docker(*user, container, "git", "config", "user.name", "ProgramBench Agent",
+                   check=True, stdout=log)
+            docker(*user, container, "git", "config", "user.email", "agent@harnesspro.invalid",
+                   check=True, stdout=log)
+            relay = subprocess.Popen(
+                [str(args.docker_executable), "exec", "-i", container,
+                 "/usr/bin/python3", "/harness-runtime/claude_relay.py"],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
+            )
+            ready = threading.Event()
+            forwarder = threading.Thread(
+                target=claude_relay.relay_messages,
+                args=(relay, args.claude_base_url, args.claude_api_key, ready),
+                daemon=True,
+            )
+            forwarder.start()
+            if not ready.wait(30):
+                raise RuntimeError("Claude Code relay did not start")
+
+            with session_log.open("wb") as stream:
+                process = docker(
+                    *user,
+                    "-e", f"ANTHROPIC_BASE_URL=http://127.0.0.1:{claude_relay.PORT}",
+                    "-e", "ANTHROPIC_API_KEY=programbench-relay",
+                    "-e", "CLAUDE_CODE_SHELL=/harness-runtime/bash",
+                    "-e", "SHELL=/harness-runtime/bash",
+                    "-e", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
+                    container, "timeout", "-k", "20", str(timeout), "/usr/local/bin/claude",
+                    "-p", "--model", args.claude_code_model_alias or args.model,
+                    "--effort", args.reasoning_effort, "--max-turns", "2000",
+                    "--permission-mode", "bypassPermissions",
+                    "--disallowedTools", "EnterPlanMode,Agent,Task,WebFetch,WebSearch",
+                    "--settings", "/harness/runtime/claude_settings.json",
+                    "--append-system-prompt", (args.harness_dir / "README.md").read_text(),
+                    "--output-format", "stream-json", "--verbose",
+                    (task_dir / "instruction.md").read_text(),
+                    stdout=stream, timeout=timeout + 60,
+                )
+            result = {}
+            with session_log.open(errors="replace") as stream:
+                for line in stream:
+                    if line.startswith("{"):
+                        event = json.loads(line)
+                        if event.get("type") == "result":
+                            result = event
+            if process.returncode != 124 and (process.returncode or not result or result.get("is_error")):
+                raise RuntimeError(f"Claude Code did not finish successfully (exit {process.returncode})")
+
+            submission = output / "submission.tar.gz"
+            partial = submission.with_suffix(".tmp")
+            with partial.open("wb") as stream:
+                docker(*user, container, "tar", "--exclude=./executable", "--exclude=./.git",
+                       "-czf", "-", ".", stdout=stream, check=True, timeout=600)
+            partial.replace(submission)
+            return {"timed_out": process.returncode == 124, "usage": result.get("usage")}
+        finally:
+            if relay is not None:
+                relay.terminate()
+            docker("rm", "-f", container, stdout=log, timeout=30)
+            if relay is not None:
+                relay.wait(timeout=10)
+
+
+def run_claude_task(args: argparse.Namespace, task_id: str, instance: dict, runtime_dir: Path) -> dict:
+    path = result_path(args.run_dir, task_id)
+    existing = read_json(path)
+    if existing is not None and existing["classification"] == "model_result":
+        return existing
+    output = path.parent
+    output.mkdir(parents=True, exist_ok=True)
+    submission = output / "submission.tar.gz"
+    solver_path = output / "solver.json"
+    solver = read_json(solver_path)
+    try:
+        if solver is None or not submission.is_file():
+            solver = solve_with_claude(args, instance, args.tasks_root / task_id, output, runtime_dir)
+            write_json(solver_path, solver)
+        grade_dir = Path(tempfile.mkdtemp(prefix="grade-", dir=output))
+        grade, attempts = evaluation_for(args, task_id, submission, grade_dir, get_ignored_tests(instance))
+        usage = solver.get("usage") or {}
+        uncached = usage.get("input_tokens", 0)
+        cached = usage.get("cache_read_input_tokens", 0)
+        cache_write = usage.get("cache_creation_input_tokens", 0)
+        tokens = {
+            "input_tokens": uncached + cached + cache_write,
+            "uncached_input_tokens": uncached + cache_write,
+            "cached_input_tokens": cached,
+            "cache_write_input_tokens": cache_write,
+            "output_tokens": usage.get("output_tokens", 0),
+        } if usage else None
+        result = {
+            **{key: value for key, value in grade.items() if key != "raw"},
+            "task_id": task_id,
+            "timed_out": solver["timed_out"],
+            "verifier_attempts": attempts,
+            "usage": tokens,
+            "cost": estimate_usage_cost(args.model, tokens) if tokens else None,
+        }
+    except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+        result = {"task_id": task_id, "classification": "infrastructure", "reason": str(exc)}
+    write_json(path, result)
+    return result
+
+
+def run_claude(args: argparse.Namespace, task_ids: list[str], instances: dict) -> None:
+    args.claude_base_url = os.environ.get("HARNESSPRO_CLAUDE_BASE_URL", "").rstrip("/").removesuffix("/v1")
+    args.claude_api_key = os.environ.get("HARNESSPRO_CLAUDE_API_KEY")
+    if not args.claude_base_url or not args.claude_api_key:
+        raise SystemExit("Set HARNESSPRO_CLAUDE_BASE_URL and HARNESSPRO_CLAUDE_API_KEY")
+    if args.claude_code_task_image and len(task_ids) != 1:
+        raise SystemExit("--claude-code-task-image requires exactly one task")
+    if args.claude_code_binary is not None:
+        args.claude_code_binary = args.claude_code_binary.resolve(strict=True)
+    store = FilesystemHarnessStore(args.run_dir / "harness")
+    harness = store.capture(args.harness_dir)
+    args.harness_dir = store.root / harness.id
+    args.solver_config = {
+        "backend": args.agent_backend,
+        "harness": harness.id,
+        "model": args.model,
+        "model_alias": args.claude_code_model_alias or args.model,
+        "task_image": args.claude_code_task_image,
+        "reasoning_effort": args.reasoning_effort,
+    }
+    initialize_grading(args, instances, task_ids)
+    runtime_dir = args.run_dir / "runtime"
+    prepare_claude_runtime(runtime_dir)
+    results = []
+    with ThreadPoolExecutor(max_workers=args.concurrency) as executor:
+        futures = [executor.submit(run_claude_task, args, task, instances[task], runtime_dir) for task in task_ids]
+        for future in as_completed(futures):
+            result = future.result()
+            results.append(result)
+            print(f"[{result['task_id']}] {result['classification']} score={result.get('score')}", flush=True)
+    scored = [result for result in results if result["classification"] == "model_result"]
+    summary = {
+        **args.solver_config,
+        "requested_tasks": len(task_ids),
+        "completed_tasks": len(scored),
+        "fully_solved": sum(bool(result["fully_solved"]) for result in scored),
+        "average_score_completed": sum(result["score"] for result in scored) / len(scored) if scored else None,
+        "infrastructure_failed": len(results) - len(scored),
+        "metrics": aggregate_attempts(scored),
+    }
+    write_json(args.run_dir / "reports" / "summary.json", summary)
+    print(json.dumps(summary, indent=2), flush=True)
+
+
 def main() -> None:
     args = parse_args()
     args.run_dir = args.run_dir.resolve()
@@ -1484,6 +1702,15 @@ def main() -> None:
     (args.run_dir / "reports").mkdir(parents=True, exist_ok=True)
     task_ids = selected_task_ids(args)
     instances = {item["instance_id"]: item for item in load_all_instances()}
+    lock = (args.run_dir / ".run.lock").open("w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError as exc:
+        raise SystemExit(f"run directory is already active: {args.run_dir}") from exc
+    if args.agent_backend == "claude-code":
+        run_claude(args, task_ids, instances)
+        return
+
     initialize_grading(args, instances, task_ids)
 
     args.runtime_policy = (
@@ -1537,12 +1764,6 @@ def main() -> None:
                 binary=os.environ.get("HARNESSPRO_CODEX_BINARY", "codex"),
                 default_timeout_s=classifier.timeout_s,
             )
-
-    lock = (args.run_dir / ".run.lock").open("w")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError as exc:
-        raise SystemExit(f"run directory is already active: {args.run_dir}") from exc
 
     ignored = {task_id: get_ignored_tests(instances[task_id]) for task_id in task_ids}
     started_at = now_iso()

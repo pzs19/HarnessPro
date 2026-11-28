@@ -1429,7 +1429,7 @@ def parse_args() -> argparse.Namespace:
         default="codex",
     )
     parser.add_argument(
-        "--codex-config", type=Path, required=True,
+        "--codex-config", type=Path,
         help="Responses-provider config for the Codex solver or control-plane classifier.",
     )
     parser.add_argument(
@@ -1463,7 +1463,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--claude-code-ccr-url",
         default=os.environ.get("HARNESSPRO_CLAUDE_BASE_URL"),
-        help="Anthropic-compatible endpoint reachable from the solver container, or HARNESSPRO_CLAUDE_BASE_URL.",
+        help="Anthropic-compatible endpoint for Claude Code, or HARNESSPRO_CLAUDE_BASE_URL.",
     )
     parser.add_argument("--claude-code-ccr-metrics-url")
     parser.add_argument(
@@ -1471,7 +1471,15 @@ def parse_args() -> argparse.Namespace:
         default=os.environ.get("HARNESSPRO_CLAUDE_API_KEY"),
         help="Router client key; defaults to HARNESSPRO_CLAUDE_API_KEY.",
     )
+    parser.add_argument("--claude-code-binary", type=Path,
+                        help="Path to the Claude Code CLI on the host.")
     parser.add_argument("--claude-code-model-alias", default="sonnet")
+    parser.add_argument(
+        "--claude-code-profile-client-key",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Append the selected reasoning effort to the solver's router key.",
+    )
     parser.add_argument(
         "--claude-code-system-prompt-mode",
         choices=("append", "replace"),
@@ -1909,7 +1917,7 @@ def main() -> int:
             ("--claude-code-docker-command", args.claude_code_docker_command),
             ("--claude-code-docker-client", args.claude_code_docker_client),
             ("--claude-code-docker-socket", args.claude_code_docker_socket),
-        ),
+        ) if args.claude_code_binary is None else (),
     }
     missing = [name for name, value in required_by_backend[args.agent_backend] if value is None]
     if missing:
@@ -1970,6 +1978,7 @@ def main() -> int:
     )
     runtime_hooks_enabled = harness_runtime_policy is not None
     traj_store = FilesystemTrajectoryStore(run_dir / "trajectories")
+    native_claude = args.agent_backend == "claude-code" and args.claude_code_binary is not None
     dataset = load_dataset(
         f"terminal-bench-2:{args.dataset.resolve()}",
         harness_store=harness_store,
@@ -2034,12 +2043,7 @@ def main() -> int:
                 f"missing={missing_instructions} extra={extra_instructions}"
             )
 
-    backend_config_arg = {
-        "codex": args.codex_config,
-        "claude-code": args.codex_config,
-    }[args.agent_backend]
-    assert backend_config_arg is not None
-    base_config_path = backend_config_arg.resolve()
+    base_config_path = args.codex_config.resolve() if args.codex_config else None
     config_path = base_config_path
     runtime_rtk_binary: Path | None = None
     runtime_state_root = run_dir / "runtime_state"
@@ -2294,14 +2298,15 @@ def main() -> int:
             else None
         ),
         "external_agent_config": (
-            str(config_path) if args.agent_backend != "codex" else None
+            str(config_path) if args.agent_backend != "codex" and config_path else None
         ),
         "external_agent_config_sha256": (
-            _file_sha256(config_path) if args.agent_backend != "codex" else None
+            _file_sha256(config_path) if args.agent_backend != "codex" and config_path else None
         ),
         "claude_code_runtime": (
             {
-                "image": args.claude_code_image,
+                "image": None if native_claude else args.claude_code_image,
+                "binary": str(args.claude_code_binary.resolve()) if native_claude else None,
                 "system_prompt_mode": args.claude_code_system_prompt_mode,
                 "inline_task_prompt": args.claude_code_inline_task_prompt,
                 "completion_stop_hook": args.claude_code_completion_stop_hook,
@@ -2357,6 +2362,8 @@ def main() -> int:
         ),
         "start_timestamp": _now_iso(),
     }
+    if args.agent_backend == "claude-code" and not args.claude_code_profile_client_key:
+        config["claude_code_runtime"]["profile_client_key"] = False
     config_output = run_dir / "config.json"
     if config_output.exists():
         existing = json.loads(config_output.read_text(encoding="utf-8"))
@@ -2387,7 +2394,7 @@ def main() -> int:
     if args.agent_backend == "codex":
         shutil.copy2(base_config_path, run_dir / "codex_config.base.toml")
         shutil.copy2(config_path, run_dir / "codex_config.toml")
-    else:
+    elif config_path is not None:
         suffix = config_path.suffix or ".config"
         shutil.copy2(config_path, run_dir / f"{args.agent_backend}_config{suffix}")
 
@@ -2465,10 +2472,9 @@ def main() -> int:
             for model, effort in agent_specs
         }
     else:
-        assert args.claude_code_docker_client is not None
-        assert args.claude_code_docker_socket is not None
         agents = {
             effort: ClaudeCodeAgent(
+                binary=args.claude_code_binary,
                 docker_command=args.claude_code_docker_command,
                 docker_client=args.claude_code_docker_client,
                 docker_socket=args.claude_code_docker_socket,
@@ -2477,7 +2483,7 @@ def main() -> int:
                 ccr_metrics_base_url=args.claude_code_ccr_metrics_url,
                 ccr_api_key=(
                     f"{args.claude_code_client_key}-{effort}"
-                    if runtime_policy is not None
+                    if runtime_policy is not None and args.claude_code_profile_client_key
                     else args.claude_code_client_key
                 ),
                 model_alias=args.claude_code_model_alias,
@@ -2575,11 +2581,7 @@ def main() -> int:
             "a runtime model classifier requires --codex-config for its isolated control-plane call"
         )
     classifier_agent = None
-    if (
-        runtime_policy is not None
-        and runtime_policy.classifier is not None
-        and classifier_config_path is not None
-    ):
+    if runtime_policy is not None and runtime_policy.classifier is not None:
         classifier = runtime_policy.classifier
         if classifier.transport == "responses":
             classifier_agent = ResponsesAgent(

@@ -53,6 +53,14 @@ _PRICES: dict[str, TokenPrice] = {
         cache_write_usd_per_million=0.25,
         output_usd_per_million=1.2,
     ),
+    "glm-5.2": TokenPrice(
+        input_usd_per_million=1.4,
+        cached_input_usd_per_million=0.26,
+        output_usd_per_million=4.4,
+        pricing_source="https://arxiv.org/abs/2610.26770",
+        pricing_as_of="2026-10",
+        estimate_note="Reference rates used for HarnessPro evaluations.",
+    ),
     "glm-5.3": TokenPrice(
         input_usd_per_million=1.4,
         cached_input_usd_per_million=0.26,

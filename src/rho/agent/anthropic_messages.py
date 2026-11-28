@@ -44,7 +44,7 @@ class AnthropicMessagesAgent:
         self.max_output_tokens = max_output_tokens
         self.temperature = temperature
         self.top_p = top_p
-        self._client = client or httpx.Client(trust_env=False)
+        self._client = client or httpx.Client()
 
     def _messages_url(self) -> str:
         if self.base_url.endswith("/v1"):
